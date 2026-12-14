@@ -1,12 +1,11 @@
 .vscode
 
-# T-Display-S3 iKuai widget build and local configuration
-examples/ikuai_widget/.pio/
-examples/ikuai_widget/managed_components/
-examples/ikuai_widget/sdkconfig.*
-!examples/ikuai_widget/sdkconfig.defaults
-examples/ikuai_widget/src/config.h
-examples/ikuai_widget/src/ikuai_cert.h
+# T-Display-S3 rp5 gateway monitor build and local configuration
+examples/rp5_widget/.pio/
+examples/rp5_widget/managed_components/
+examples/rp5_widget/sdkconfig.*
+!examples/rp5_widget/sdkconfig.defaults
+examples/rp5_widget/src/config.h
 
 # Prerequisites
 *.d
@@ -62,3 +61,17 @@ Mkfile.old
 dkms.conf
 build
 script
+
+# Local Wi-Fi and agent configuration
+
+# Local tools and artifacts containing credentials
+.DS_Store
+.em_skill.json
+plans/
+__pycache__/
+*.bin
+*.log
+*.pem
+*.key
+.env
+.env.*
