@@ -17,6 +17,14 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 
 static FILE *video;
 
+static bool has_color(int left, int top, int right, int bottom, unsigned rgb) {
+    uint16_t color = lv_color_to_u16(lv_color_hex(rgb));
+    for (int y = top; y < bottom; ++y)
+        for (int x = left; x < right; ++x)
+            if (frame[y][x] == color) return true;
+    return false;
+}
+
 static bool tick(void) {
     lv_tick_inc(40);
     bool moving = screen_step(40);
@@ -57,7 +65,10 @@ int main(int argc, char **argv) {
     assert(tick() && frame[0][0] == 0);
     for (int x = 0; x < 120; ++x) assert(frame[LCD_H / 2][x] == 0);
     for (int i = 1; i < 25; ++i) tick();
-    assert(frame[0][0] != 0);
+    assert(frame[0][0] == lv_color_to_u16(lv_color_hex(0x090B0D)));
+    assert(frame[169][0] == lv_color_to_u16(lv_color_hex(0x0C0F12)));
+    assert(has_color(10, 62, 100, 108, 0xE9ECEE));
+    assert(has_color(178, 70, 308, 103, 0xA7B0B8));
     screen_show(&m);
     assert(!tick());
     m.state = READING;
@@ -69,6 +80,8 @@ int main(int argc, char **argv) {
     memset(m.history, 0, sizeof(m.history));
     m.history[59] = 16500;
     second(&m);
+    assert(has_color(10, 62, 100, 108, 0xFFC56D));
+    assert(has_color(178, 70, 308, 103, 0xFF7A3D));
     m.state = GENERATING;
     m.tokens = 0;
     m.temp = 59;
@@ -85,12 +98,15 @@ int main(int argc, char **argv) {
         m.history[59] = m.rate * 10;
         assert(!sample(&m, 12 + i % 2));
     }
+    assert(has_color(10, 62, 100, 108, 0xD55323));
+    assert(has_color(195, 7, 308, 31, 0xFF7A3D));
     m.state = IDLE;
     m.active = 0;
     m.gpu = 4;
     m.history[59] = 0;
     ++m.requests;
     assert(second(&m));
+    assert(has_color(195, 7, 308, 31, 0xA3B84B));
     assert(!second(&m));
     assert(!second(&m));
     static uint16_t idle_header[38][LCD_W];
@@ -117,6 +133,12 @@ int main(int argc, char **argv) {
     m.requests = 200;
     assert(!second(&m));
     m.state = GENERATING;
+    m.rate = 256;
+    second(&m);
+    assert(has_color(10, 62, 100, 108, 0xF2662B));
+    m.best_rate = 800;
+    second(&m);
+    assert(has_color(10, 62, 100, 108, 0xD55323));
     m.rate = 999.9f;
     m.tokens = 999999;
     m.gpu = m.vram = m.temp = 100;
@@ -133,6 +155,8 @@ int main(int argc, char **argv) {
     for (state_t state = WIFI; state <= CONFIGURE; ++state) {
         m.state = state;
         second(&m);
+        if (state == LOADING) assert(has_color(195, 7, 308, 31, 0xE9C341));
+        if (state == OFFLINE) assert(has_color(195, 7, 308, 31, 0xD93A5B));
     }
     m.state = OFFLINE;
     second(&m);

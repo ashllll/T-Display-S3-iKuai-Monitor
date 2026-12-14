@@ -21,6 +21,23 @@ static int count(const cJSON *obj, const char *key) {
     return v == (int)v ? (int)v : -1;
 }
 
+static double best_prefill(const cJSON *root) {
+    double best = number(field(field(field(root, "best"), "prefill"), "tok_s"), 999999);
+    if (best >= 0) return best;
+    // Basalt falls back to recent reads of at least 512 uncached tokens.
+    const cJSON *request;
+    cJSON_ArrayForEach(request, array(root, "requests")) {
+        int reused = count(request, "reused");
+        int tokens = count(request, "prompt_tokens") - (reused > 0 ? reused : 0);
+        double ms = number(field(request, "prompt_ms"), 1e9);
+        if (tokens >= 512 && ms > 0) {
+            double rate = tokens * 1000.0 / ms;
+            if (rate > best && rate <= 999999) best = rate;
+        }
+    }
+    return best;
+}
+
 static bool decode(const cJSON *root, metrics_t *m) {
     const cJSON *live = field(root, "live");
     const char *state = cJSON_GetStringValue(field(live, "state"));
@@ -42,12 +59,15 @@ static bool decode(const cJSON *root, metrics_t *m) {
     m->seconds = m->state == GENERATING || m->state == READING
                ? number(field(live, "elapsed_s"), 999999) : -1;
     m->rate = -1;
+    m->best_rate = -1;
     m->tokens = -1;
     if (m->state == GENERATING) {
         m->rate = number(field(live, "tok_s"), 999999);
+        m->best_rate = number(field(field(field(root, "best"), "decode"), "tok_s"), 999999);
         m->tokens = count(live, "generated");
     } else if (m->state == READING) {
         m->rate = number(field(live, "prefill_tok_s_mean"), 999999);
+        m->best_rate = best_prefill(root);
         m->tokens = count(live, "prompt_tokens");
     } else if (m->state == IDLE) {
         const cJSON *request;

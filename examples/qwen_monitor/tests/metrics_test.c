@@ -14,10 +14,11 @@ int main(void) {
         "{\"engine\":{\"model\":\"Demo\"},\"live\":{\"state\":\"generating\","
         "\"generated\":100,\"elapsed_s\":1.75,\"tok_s\":72.5,\"queued\":0,\"slots\":{\"total\":4,\"active\":2}},"
         "\"hardware\":{\"gpus\":[{\"util\":98,\"temp\":61,\"mem_used\":9000000000,\"mem_total\":12000000000}]},"
-        "\"history\":{\"tok_s\":[1,null,72.5]}}");
+        "\"best\":{\"decode\":{\"tok_s\":124}},\"history\":{\"tok_s\":[1,null,72.5]}}");
     assert(m.state == GENERATING && !strcmp(m.model, "Demo"));
     assert(m.rate == 72.5f && m.tokens == 100 && m.active == 2 && m.slots == 4 && m.queued == 0);
     assert(m.seconds == 1.75f && m.requests == -1);
+    assert(m.best_rate == 124);
     assert(m.vram == 75 && m.gpu == 98 && m.temp == 61);
     assert(m.history[56] == -1 && m.history[57] == 10 && m.history[58] == -1 && m.history[59] == 725);
     m = parse("{\"live\":{\"state\":\"idle\",\"tok_s\":99},\"totals\":{\"requests\":42},\"requests\":["
@@ -25,9 +26,14 @@ int main(void) {
     assert(m.state == IDLE && m.rate == 45 && m.tokens == 324 && m.gpu == -1);
     assert(m.seconds == 7.5f && m.requests == 42);
     m = parse("{\"live\":{\"state\":\"reading\",\"elapsed_s\":0.25,\"prompt_tokens\":1200,\"prefill_tok_s_mean\":720},"
-              "\"history\":{\"tok_s\":[1],\"prefill_tok_s_mean\":[720]}}");
+              "\"history\":{\"tok_s\":[1],\"prefill_tok_s_mean\":[720]},"
+              "\"requests\":[{\"prompt_tokens\":1024,\"reused\":512,\"prompt_ms\":500},"
+              "{\"prompt_tokens\":511,\"prompt_ms\":1},{\"prompt_tokens\":1000,\"prompt_ms\":0}]}");
     assert(m.state == READING && m.tokens == 1200 && m.rate == 720 && m.history[59] == 7200);
-    assert(m.seconds == .25f);
+    assert(m.seconds == .25f && m.best_rate == 1024);
+    m = parse("{\"live\":{\"state\":\"reading\"},\"best\":{\"prefill\":{\"tok_s\":800}},"
+              "\"requests\":[{\"prompt_tokens\":1024,\"prompt_ms\":500}]}");
+    assert(m.best_rate == 800);
     m = parse("{\"live\":{\"state\":\"loading\",\"load\":{\"percent\":57}}}");
     assert(m.state == LOADING && m.rate == 57);
     assert(parse("{\"live\":{\"state\":\"asleep\"}}").state == ASLEEP);

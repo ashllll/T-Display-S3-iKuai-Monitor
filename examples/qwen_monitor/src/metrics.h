@@ -13,7 +13,7 @@ typedef enum {
 typedef struct {
     state_t state;
     char model[32];
-    float rate, seconds;
+    float rate, best_rate, seconds;
     int tokens, requests, active, slots, queued, gpu, vram, temp;
     int32_t history[HISTORY];
 } metrics_t;

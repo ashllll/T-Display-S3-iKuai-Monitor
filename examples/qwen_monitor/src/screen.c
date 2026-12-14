@@ -6,15 +6,20 @@
 #include "lvgl.h"
 #include "lcd_driver.h"
 
-#define WHITE   0xF2F7FF
-#define MUTE    0xA2B3C8
-#define MINT    0x51F2BB
-#define SKY     0x67C8FF
-#define AMBER   0xFFC46C
-#define CORAL   0xFF827D
-#define BG      0x080F19
-#define PANEL   0x111E2C
-#define RULE    0x253649
+// Basalt console palette (web/app.css).
+#define BG       0x090B0D
+#define PANEL    0x0C0F12
+#define RULE     0x1A2026
+#define FG       0xE9ECEE
+#define FG_2     0xA7B0B8
+#define FG_3     0x7E8993
+#define ACCENT   0xFF7A3D
+#define OLIVINE  0xA3B84B
+#define SULFUR   0xE9C341
+#define GARNET   0xD93A5B
+#define EMBER    0xF2662B
+#define HOT      0xFFB547
+#define PEAK     0xFFF1D6
 
 enum { RATE, TOKENS, SLOTS, QUEUE, GPU, VRAM, TEMP, FIELDS };
 enum { ROLL_MS = 320, STAGGER_MS = 30, BOOT_MS = 600, MAX_DT_MS = 50 };
@@ -60,6 +65,7 @@ static void init_roll(int id, int x, int y, int width, const lv_font_t *font,
                       lv_text_align_t align) {
     roll_t *r = &rolls[id];
     r->clip = box(root, x, y, width, font->line_height, id >= SLOTS ? PANEL : BG);
+    lv_obj_set_style_text_color(r->clip, lv_color_hex(FG), 0);
     r->width = width;
     r->align = align;
     r->font = font;
@@ -90,7 +96,8 @@ static int set_roll(int id, const char *text) {
     }
     for (int i = 0; i < len; ++i) {
         if (!r->cell[i]) {
-            r->cell[i] = label(r->clip, 0, 0, r->font, WHITE, "");
+            r->cell[i] = lv_label_create(r->clip);
+            lv_obj_set_style_text_font(r->cell[i], r->font, 0);
             lv_obj_set_style_text_line_space(r->cell[i], 2, 0);
             lv_obj_set_style_text_align(r->cell[i], LV_TEXT_ALIGN_CENTER, 0);
         }
@@ -124,12 +131,12 @@ static bool roll_step(roll_t *r, int dt) {
 
 static void show_status(state_t state, int completed) {
     static const struct { const char *text; unsigned color; } states[] = {
-        [WIFI] = {"NO WI-FI", AMBER}, [SYNCING] = {"SYNCING", SKY}, [IDLE] = {"IDLE", SKY},
-        [READING] = {"PREFILL", AMBER}, [GENERATING] = {"GENERATING", MINT},
-        [LOADING] = {"LOADING", AMBER}, [ASLEEP] = {"ASLEEP", MUTE},
-        [UNLOADED] = {"UNLOADED", MUTE}, [OFFLINE] = {"OFFLINE", CORAL},
-        [AUTH_ERROR] = {"AUTH ERROR", CORAL}, [BAD_DATA] = {"DATA ERROR", CORAL},
-        [CONFIGURE] = {"SETUP", AMBER}
+        [WIFI] = {"NO WI-FI", SULFUR}, [SYNCING] = {"SYNCING", FG_2}, [IDLE] = {"IDLE", FG_2},
+        [READING] = {"PREFILL", ACCENT}, [GENERATING] = {"GENERATING", ACCENT},
+        [LOADING] = {"LOADING", SULFUR}, [ASLEEP] = {"ASLEEP", FG_2},
+        [UNLOADED] = {"UNLOADED", FG_2}, [OFFLINE] = {"OFFLINE", GARNET},
+        [AUTH_ERROR] = {"AUTH ERROR", GARNET}, [BAD_DATA] = {"DATA ERROR", GARNET},
+        [CONFIGURE] = {"SETUP", SULFUR}
     };
     const char *text = states[state].text;
     char notice[20];
@@ -137,7 +144,7 @@ static void show_status(state_t state, int completed) {
         snprintf(notice, sizeof(notice), "IDLE +%d", completed);
         text = completed > 99 ? "IDLE 99+" : notice;
     }
-    lv_color_t accent = lv_color_hex(completed ? MINT : states[state].color);
+    lv_color_t accent = lv_color_hex(completed ? OLIVINE : states[state].color);
     lv_label_set_text(status, text);
     lv_obj_set_style_text_color(status, accent, 0);
     lv_obj_set_style_bg_color(dot, accent, 0);
@@ -223,7 +230,7 @@ static void draw_chart(lv_event_t *event) {
     if (previous != IDLE && previous != GENERATING && previous != READING) return;
     int32_t peak = 1;
     for (int i = 0; i < HISTORY; ++i) peak = LV_MAX(peak, history[i]);
-    line.color = lv_color_hex(previous == READING ? AMBER : previous == IDLE ? SKY : MINT);
+    line.color = lv_color_hex(previous == IDLE ? FG_2 : ACCENT);
     line.width = 2;
     for (int i = 0; i < HISTORY; ++i) {
         if (history[i] < 0) continue;
@@ -232,6 +239,19 @@ static void draw_chart(lv_event_t *event) {
         if (i && history[i - 1] >= 0) lv_draw_line(layer, &line);
         line.p1 = line.p2;
     }
+}
+
+static lv_color_t rate_color(const metrics_t *m) {
+    bool active = m->state == GENERATING || (m->state == READING && m->rate > 0);
+    if (!active || m->rate < 0) return lv_color_hex(FG);
+    // Basalt's live speed scale starts at 56% of its heat gradient.
+    float top = fmaxf(400, 100 * ceilf(fmaxf(m->best_rate, m->rate) * 1.1f / 100));
+    float t = fmaxf(.56f, m->rate / top);
+    if (t < .64f)
+        return lv_color_mix(lv_color_hex(EMBER), lv_color_hex(0xB8401A), lroundf((t - .48f) * 255 / .16f));
+    if (t < .82f)
+        return lv_color_mix(lv_color_hex(HOT), lv_color_hex(EMBER), lroundf((t - .64f) * 255 / .18f));
+    return lv_color_mix(lv_color_hex(PEAK), lv_color_hex(HOT), lroundf((t - .82f) * 255 / .18f));
 }
 
 bool screen_show(const metrics_t *m) {
@@ -259,7 +279,7 @@ bool screen_show(const metrics_t *m) {
                           state == LOADING ? "MODEL LOAD" : "DECODE");
         lv_label_set_text(counter, state == IDLE ? "LAST OUT" : state == READING ? "INPUT" : "OUTPUT");
         lv_label_set_text(unit, state == LOADING ? "%" : "tok/s");
-        lv_obj_set_style_text_color(duration, lv_color_hex(state == IDLE ? SKY : state == READING ? AMBER : MINT), 0);
+        lv_obj_set_style_text_color(duration, lv_color_hex(state == IDLE ? FG_3 : ACCENT), 0);
     }
     const char *name = live && m->model[0] ? m->model : "Basalt";
     if (strcmp(name, lv_label_get_text(model))) lv_label_set_text(model, name);
@@ -279,6 +299,9 @@ bool screen_show(const metrics_t *m) {
         else snprintf(value, sizeof(value), m->rate >= 999.95f || state == LOADING ? "%.0f" : "%.1f", m->rate);
     }
     lv_obj_set_x(unit, 17 + set_roll(RATE, value));
+    lv_color_t color = rate_color(m);
+    if (!lv_color_eq(lv_obj_get_style_text_color(rolls[RATE].clip, 0), color))
+        lv_obj_set_style_text_color(rolls[RATE].clip, color, 0);
     if (live && m->tokens >= 0) {
         if (m->tokens >= 10000000) snprintf(value, sizeof(value), "%.0fM", m->tokens / 1e6);
         else if (m->tokens >= 1000000) snprintf(value, sizeof(value), "%.1fM", m->tokens / 1e6);
@@ -309,28 +332,29 @@ void screen_init(void) {
     const lv_font_t *small = &lv_font_montserrat_12;
     const lv_font_t *medium = &lv_font_montserrat_16;
     const int heights[] = {8, 18, 12, 6};
+    const unsigned colors[] = {EMBER, ACCENT, HOT, PEAK};
     for (int i = 0; i < 4; ++i) {
-        lv_obj_t *bar = box(root, 12 + 5 * i, 19 - heights[i] / 2, 3, heights[i], i < 2 ? MINT : SKY);
+        lv_obj_t *bar = box(root, 12 + 5 * i, 19 - heights[i] / 2, 3, heights[i], colors[i]);
         lv_obj_set_style_radius(bar, 2, 0);
     }
-    model = label(root, 39, 9, medium, WHITE, "");
+    model = label(root, 39, 9, medium, FG, "");
     lv_obj_set_size(model, 155, 22);
     lv_label_set_long_mode(model, LV_LABEL_LONG_DOT);
     badge = box(root, LCD_W, 7, 80, 24, PANEL);
     lv_obj_set_style_radius(badge, 12, 0);
-    dot = box(badge, 9, 9, 6, 6, MINT);
+    dot = box(badge, 9, 9, 6, 6, ACCENT);
     lv_obj_set_style_radius(dot, 3, 0);
-    status = label(badge, 20, 4, small, MINT, "");
+    status = label(badge, 20, 4, small, ACCENT, "");
     box(root, 12, 38, 296, 1, RULE);
 
-    caption = label(root, 12, 48, small, MUTE, "");
+    caption = label(root, 12, 48, small, FG_2, "");
     lv_obj_set_style_text_letter_space(caption, 1, 0);
-    duration = label(root, 114, 48, small, SKY, "");
+    duration = label(root, 114, 48, small, FG_3, "");
     lv_obj_set_width(duration, 48);
     lv_obj_set_style_text_align(duration, LV_TEXT_ALIGN_RIGHT, 0);
     init_roll(RATE, 10, 62, 128, &lv_font_montserrat_40, LV_TEXT_ALIGN_LEFT);
-    unit = label(root, 0, 87, &lv_font_montserrat_14, MUTE, "");
-    counter = label(root, 178, 48, small, MUTE, "");
+    unit = label(root, 0, 87, &lv_font_montserrat_14, FG_3, "");
+    counter = label(root, 178, 48, small, FG_2, "");
     init_roll(TOKENS, 245, 45, 63, medium, LV_TEXT_ALIGN_RIGHT);
 
     chart = box(root, 178, 70, 130, 33, BG);
@@ -342,7 +366,7 @@ void screen_init(void) {
     for (int i = 0; i < 5; ++i) {
         int x = i * 64;
         if (i) box(root, x, 127, 1, 32, RULE);
-        lv_obj_t *title = label(root, x, 123, small, MUTE, titles[i]);
+        lv_obj_t *title = label(root, x, 123, small, FG_2, titles[i]);
         lv_obj_set_width(title, 64);
         lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
         init_roll(SLOTS + i, x + 2, 140, 60, &lv_font_montserrat_18, LV_TEXT_ALIGN_CENTER);
@@ -350,6 +374,6 @@ void screen_init(void) {
     screen_show(&(metrics_t){ .state = WIFI });
     mask_top = box(root, 0, 0, LCD_W, LCD_H / 2, 0);
     mask_bottom = box(root, 0, LCD_H / 2, LCD_W, LCD_H / 2, 0);
-    beam = box(root, LCD_W / 2, LCD_H / 2, 2, 2, 0xCCFFF2);
+    beam = box(root, LCD_W / 2, LCD_H / 2, 2, 2, PEAK);
     lv_obj_set_style_radius(beam, 4, 0);
 }
