@@ -16,5 +16,5 @@
 
 ### 本项目目录映射
 
-开发根目录为 `/Volumes/U/esp/T-Display-S3-qwen4-35b`，模型监控固件在 `examples/qwen_monitor`。尚未建立发布目录或远端。候选目录为同级 `T-Display-S3-qwen4-35b-release`，发布前须独立核实。当前开发目录的 origin 和 UniFi 项目发布目录均不属于本项目。
+开发根目录为 `/Volumes/U/esp/T-Display-S3-qwen4-35b`，模型监控固件在 `examples/qwen_monitor`。尚未建立发布目录或远端。候选目录为同级 `T-Display-S3-qwen4-35b-release`，发布前须独立核实。
 <!-- embedded-release-workflow:end -->

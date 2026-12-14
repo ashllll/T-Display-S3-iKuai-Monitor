@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/queue.h"
@@ -8,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
+#include "esp_sntp.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
@@ -30,9 +32,50 @@ static uint32_t millis(void) {
     return esp_timer_get_time() / 1000;
 }
 
+#ifndef APP_NIGHT_START
+#define APP_NIGHT_START 23
+#define APP_NIGHT_END 7
+#define APP_BL_DAY_PCT 50
+#define APP_BL_NIGHT_PCT 8
+#endif
+
+static uint32_t wifi_backoff_ms(unsigned *attempt) {
+    uint64_t delay_ms = 1000ULL << (*attempt > 4 ? 4 : *attempt);
+    if (delay_ms > 30000) delay_ms = 30000;
+    if (*attempt < 15) ++*attempt;
+    return (uint32_t)delay_ms;
+}
+
+static void sntp_start_once(void) {
+    static bool started;
+    if (started) return;
+    started = true;
+    setenv("TZ", "CST-8", 1);
+    tzset();
+    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "ntp.aliyun.com");
+    esp_sntp_init();
+}
+
+static bool s_night_dim;
+static void night_dim_tick(void) {
+    time_t t = time(NULL);
+    struct tm tm_;
+    localtime_r(&t, &tm_);
+    if (tm_.tm_year + 1900 < 2024) return;  // 未授时
+    bool night = (APP_NIGHT_START > APP_NIGHT_END)
+        ? (tm_.tm_hour >= APP_NIGHT_START || tm_.tm_hour < APP_NIGHT_END)
+        : (tm_.tm_hour >= APP_NIGHT_START && tm_.tm_hour < APP_NIGHT_END);
+    if (night != s_night_dim) {
+        s_night_dim = night;
+        lcd_set_backlight(night ? APP_BL_NIGHT_PCT : APP_BL_DAY_PCT);
+    }
+}
+
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (base == IP_EVENT) {
         xEventGroupSetBits(wifi, GOT_IP);
+        sntp_start_once();
     } else {
         xEventGroupClearBits(wifi, GOT_IP);
         xEventGroupSetBits(wifi, DISCONNECTED);
@@ -89,22 +132,24 @@ static void monitor(void *arg) {
         .buffer_size = 4096, .disable_auto_redirect = true,
     };
     ESP_ERROR_CHECK(body ? ESP_OK : ESP_ERR_NO_MEM);
+    unsigned attempt = 0;
     for (;;) {
         if (!(xEventGroupGetBits(wifi) & GOT_IP)) {
             xQueueOverwrite(samples, &(metrics_t){ .state = WIFI });
             xEventGroupClearBits(wifi, DISCONNECTED);
             if (esp_wifi_connect() != ESP_OK) {
-                vTaskDelay(pdMS_TO_TICKS(2000));
+                vTaskDelay(pdMS_TO_TICKS(wifi_backoff_ms(&attempt)));
                 continue;
             }
             EventBits_t result = xEventGroupWaitBits(wifi, GOT_IP | DISCONNECTED,
                                                       pdFALSE, pdFALSE, pdMS_TO_TICKS(30000));
             if (!(result & GOT_IP)) {
                 if (!(result & DISCONNECTED)) esp_wifi_disconnect();
-                vTaskDelay(pdMS_TO_TICKS(2000));
+                vTaskDelay(pdMS_TO_TICKS(wifi_backoff_ms(&attempt)));
                 continue;
             }
             xQueueOverwrite(samples, &(metrics_t){ .state = SYNCING });
+            attempt = 0;
         }
         TickType_t start = xTaskGetTickCount();
         metrics_t sample = { .state = OFFLINE };
@@ -144,7 +189,7 @@ void app_main(void) {
     unsigned good = 0;
     for (;;) {
         if (!lit && lv_port_disp_first_flush_done()) {
-            lcd_set_backlight(50);
+            lcd_set_backlight(APP_BL_DAY_PCT);
             puts("QWEN LCD_READY");
             lit = true;
         }
@@ -171,5 +216,6 @@ void app_main(void) {
             lv_refr_now(NULL);
         }
         last = now;
+        night_dim_tick();
     }
 }

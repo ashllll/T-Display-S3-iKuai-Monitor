@@ -24,7 +24,7 @@
 
 ## 配置和构建
 
-在本目录运行命令。安装 PlatformIO Core，工程锁定 Espressif32 6.13.0、ESP-IDF 5.5.3 和 LVGL 9.2.2。保留仓库的 `boards`、相邻工程 `ikuai_widget` 的分区表及 `src/lcd_driver.*`、`src/lv_port_disp.*`。无需配置 UniFi。
+在本目录运行命令。安装 PlatformIO Core，工程锁定 Espressif32 6.13.0、ESP-IDF 5.5.3 和 LVGL 9.2.2。板级文件 `src/lcd_driver.*`、`src/lv_port_disp.*` 和分区表 `partitions.csv` 已在本工程内，仓库的 `boards` 目录提供板型定义。
 
 1. 首次配置用 `cp -n src/monitor_config.example.h src/monitor_config.h`，在本机填写 2.4 GHz Wi-Fi 名称、密码、Basalt 服务根地址和 API Key。地址包含协议和端口，末尾不带斜杠或 `/v1`。从 Basalt 服务管理者处取得密钥，只填密钥本身。未配置时显示 SETUP。
 2. `pio run` 编译。私有头文件、编译目录和 `backups/` 中的芯片备份只保留在本机。当前使用局域网 HTTP，凭据和数据以明文传输，仅适用于可信网络。不要分发实机固件。
@@ -36,7 +36,7 @@
 
 ## 主机验证
 
-先完成一次固件构建以安装依赖。将 `IDF_PATH` 设为 ESP-IDF 5.5.3 路径，通常是 `~/.platformio/packages/framework-espidf`。
+先完成一次固件构建以安装依赖。将 `IDF_PATH` 设为 ESP-IDF 5.5.3 路径，例如本仓库的 `examples/qwen_monitor/.pio/core/packages/framework-espidf` 或本机 PlatformIO 的对应路径。
 
 ```sh
 cmake -S tests -B .pio/native -DIDF_PATH="$IDF_PATH" -DCMAKE_POLICY_VERSION_MINIMUM=3.5
