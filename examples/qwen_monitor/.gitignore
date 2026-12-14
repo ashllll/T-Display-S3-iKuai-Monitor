@@ -1,0 +1,8 @@
+src/monitor_config.h
+backups/
+.pio/
+sdkconfig
+sdkconfig.*
+!sdkconfig.defaults
+managed_components/
+compile_commands.json

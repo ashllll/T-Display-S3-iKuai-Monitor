@@ -124,7 +124,7 @@ void lcd_set_backlight(uint8_t pct) {
 // ─── 区域推送：i80 整块直推（无 SPI 分块限制）────────────────────────
 
 void lcd_flush_area(int x0, int y0, int x1, int y1, const void *data) {
-    esp_lcd_panel_draw_bitmap(s_panel, x0, y0, x1 + 1, y1 + 1, data);
+    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(s_panel, x0, y0, x1 + 1, y1 + 1, data));
 }
 
 // ─── Init ────────────────────────────────────────────────────────────
@@ -197,7 +197,7 @@ void lcd_init(void) {
     // 3) ST7789 面板：官方横屏方向为 swap_xy + mirror_y + GRAM 偏移
     esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = PIN_RST,
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
+        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
         .bits_per_pixel = 16,
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(io, &panel_cfg, &s_panel));

@@ -1,0 +1,175 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "nvs_flash.h"
+#include "cJSON.h"
+#include "lcd_driver.h"
+#include "lv_port_disp.h"
+#include "lvgl.h"
+#include "screen.h"
+#if __has_include("monitor_config.h")
+#include "monitor_config.h"
+#else
+#include "monitor_config.example.h"
+#endif
+
+static QueueHandle_t samples;
+static EventGroupHandle_t wifi;
+enum { GOT_IP = BIT0, DISCONNECTED = BIT1 };
+
+static uint32_t millis(void) {
+    return esp_timer_get_time() / 1000;
+}
+
+static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    if (base == IP_EVENT) {
+        xEventGroupSetBits(wifi, GOT_IP);
+    } else {
+        xEventGroupClearBits(wifi, GOT_IP);
+        xEventGroupSetBits(wifi, DISCONNECTED);
+    }
+}
+
+static void start_wifi(void) {
+    ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    ESP_ERROR_CHECK(esp_netif_create_default_wifi_sta() ? ESP_OK : ESP_ERR_NO_MEM);
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, wifi_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL));
+    wifi_config_t config = { .sta = { .ssid = APP_WIFI_SSID, .password = APP_WIFI_PASS } };
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config));
+    ESP_ERROR_CHECK(esp_wifi_start());
+}
+
+static void fetch(esp_http_client_handle_t client, char *body, metrics_t *m) {
+    m->state = OFFLINE;
+    if (esp_http_client_open(client, 0) != ESP_OK) return;
+    int64_t size = esp_http_client_fetch_headers(client);
+    if (size < 0) return;
+    int status = esp_http_client_get_status_code(client);
+    if (status == 401 || status == 403) m->state = AUTH_ERROR;
+    if (status != 200) return;
+    m->state = BAD_DATA;
+    if (size > BODY_LIMIT) return;
+    int n = esp_http_client_read_response(client, body, BODY_LIMIT);
+    if (n <= 0 || !esp_http_client_is_complete_data_received(client)) return;
+    body[n] = '\0';
+    metrics_parse(body, n, m);
+}
+
+static void *psram_alloc(size_t bytes) {
+    return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+static void monitor(void *arg) {
+    if (!APP_WIFI_SSID[0] || !BASALT_KEY[0]) {
+        xQueueOverwrite(samples, &(metrics_t){ .state = CONFIGURE });
+        vTaskDelete(NULL);
+        return;
+    }
+    start_wifi();
+    cJSON_InitHooks(&(cJSON_Hooks){ .malloc_fn = psram_alloc, .free_fn = free });
+    char *body = psram_alloc(BODY_LIMIT + 1);
+    esp_http_client_config_t config = {
+        .url = BASALT_URL "/metrics", .timeout_ms = 2200,
+        .buffer_size = 4096, .disable_auto_redirect = true,
+    };
+    ESP_ERROR_CHECK(body ? ESP_OK : ESP_ERR_NO_MEM);
+    for (;;) {
+        if (!(xEventGroupGetBits(wifi) & GOT_IP)) {
+            xQueueOverwrite(samples, &(metrics_t){ .state = WIFI });
+            xEventGroupClearBits(wifi, DISCONNECTED);
+            if (esp_wifi_connect() != ESP_OK) {
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                continue;
+            }
+            EventBits_t result = xEventGroupWaitBits(wifi, GOT_IP | DISCONNECTED,
+                                                      pdFALSE, pdFALSE, pdMS_TO_TICKS(30000));
+            if (!(result & GOT_IP)) {
+                if (!(result & DISCONNECTED)) esp_wifi_disconnect();
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                continue;
+            }
+            xQueueOverwrite(samples, &(metrics_t){ .state = SYNCING });
+        }
+        TickType_t start = xTaskGetTickCount();
+        metrics_t sample = { .state = OFFLINE };
+        esp_http_client_handle_t client = esp_http_client_init(&config);
+        if (client) {
+            if (esp_http_client_set_header(client, "Authorization", "Bearer " BASALT_KEY) == ESP_OK)
+                fetch(client, body, &sample);
+            esp_http_client_cleanup(client);
+        }
+        if (!(xEventGroupGetBits(wifi) & GOT_IP)) continue;
+        if (xTaskGetTickCount() - start > pdMS_TO_TICKS(4000)) sample.state = OFFLINE;
+        xQueueOverwrite(samples, &sample);
+        bool busy = sample.state == READING || sample.state == GENERATING;
+        unsigned interval = sample.state == AUTH_ERROR ? 10000 : busy ? 500 : 1000;
+        vTaskDelayUntil(&start, pdMS_TO_TICKS(interval));
+    }
+}
+
+void app_main(void) {
+    samples = xQueueCreate(1, sizeof(metrics_t));
+    wifi = xEventGroupCreate();
+    ESP_ERROR_CHECK(samples && wifi ? ESP_OK : ESP_ERR_NO_MEM);
+    lcd_init();
+    lv_init();
+    lv_tick_set_cb(millis);
+    lv_port_disp_init();
+    screen_init();
+    lv_refr_now(NULL);
+    bool lit = false;
+    ESP_ERROR_CHECK(xTaskCreate(monitor, "basalt", 10240, NULL, 3, NULL) == pdPASS
+                    ? ESP_OK : ESP_ERR_NO_MEM);
+
+    bool moving = true;
+    uint32_t last = millis(), received = last;
+    metrics_t sample = { .state = WIFI };
+    int previous = -1;
+    unsigned good = 0;
+    for (;;) {
+        if (!lit && lv_port_disp_first_flush_done()) {
+            lcd_set_backlight(50);
+            puts("QWEN LCD_READY");
+            lit = true;
+        }
+        bool fresh = xQueueReceive(samples, &sample, pdMS_TO_TICKS(moving ? 16 : 250)) == pdTRUE;
+        uint32_t now = millis();
+        if (fresh) received = now;
+        if (sample.state >= SYNCING && sample.state <= UNLOADED && now - received > 4000) {
+            sample = (metrics_t){ .state = OFFLINE };
+            fresh = true;
+        }
+        if (fresh) {
+            bool valid = sample.state >= IDLE && sample.state <= UNLOADED;
+            if (valid) ++good;
+            bool completed = screen_show(&sample);
+            if (completed || previous != (int)sample.state || (valid && good % 10 == 0)) {
+                printf("QWEN state=%d samples=%u rate_ok=%d gpu_ok=%d slots_ok=%d time_ok=%d completed=%d\n",
+                       sample.state, good, valid && sample.rate >= 0, valid && sample.gpu >= 0,
+                       valid && sample.slots > 0, valid && sample.seconds >= 0, completed);
+                previous = sample.state;
+            }
+        }
+        if (fresh || moving) {
+            moving = screen_step(now - last);
+            lv_refr_now(NULL);
+        }
+        last = now;
+    }
+}
