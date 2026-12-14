@@ -19,7 +19,7 @@
 #define LV_MEM_POOL_EXPAND_SIZE (32U * 1024U)
 
 /*==================== 刷新/DPI ====================*/
-#define LV_DEF_REFR_PERIOD 33
+#define LV_DEF_REFR_PERIOD 16          /* 60 Hz 请求；原来 33 = 30 fps 硬上限 */
 #define LV_DPI_DEF 130
 
 /*==================== 操作系统 ====================*/
@@ -43,12 +43,13 @@
 #define LV_USE_ASSERT_OBJ 0
 
 /*==================== 字体 ====================*/
-#define LV_FONT_MONTSERRAT_12 0         /* UI uses the bundled custom 1bpp crisp label font */
+#define LV_FONT_MONTSERRAT_12 0
 #define LV_FONT_MONTSERRAT_14 1
-#define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_MONTSERRAT_20 0
 #define LV_FONT_MONTSERRAT_28 0
-#define LV_FONT_MONTSERRAT_36 0         /* UI uses the bundled custom crisp numeric font */
-#define LV_FONT_MONTSERRAT_48 1         /* native-size focus-page fallback; no runtime scaling */
+#define LV_FONT_MONTSERRAT_32 0
+#define LV_FONT_MONTSERRAT_36 0
+#define LV_FONT_MONTSERRAT_48 0
 #define LV_FONT_DEFAULT &lv_font_montserrat_14
 
 /*==================== 控件（只留 Label） ====================*/
@@ -93,7 +94,10 @@
 #define LV_USE_GRID 0
 
 /*==================== 杂项 ====================*/
-#define LV_USE_SYSMON 0
+#define LV_USE_SYSMON 0                 /* 要量 FPS 时：SYSMON 1 + PERF_MONITOR 1 + LOG_MODE 1 */
+#define LV_USE_PERF_MONITOR 0
+#define LV_USE_PERF_MONITOR_POS LV_ALIGN_BOTTOM_RIGHT
+#define LV_USE_PERF_MONITOR_LOG_MODE 0  /* 0 = 屏上叠；1 = 只打串口日志 */
 #define LV_USE_PROFILER 0
 #define LV_USE_FONT_PLACEHOLDER 0       /* 缺字不画方块；UI 文案保持 ASCII */
 

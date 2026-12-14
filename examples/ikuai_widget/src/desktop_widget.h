@@ -1,4 +1,4 @@
 #pragma once
 
-// T-Display-S3 iKuai 路由器监控 UI：8 页信息墙、趋势曲线和按键交互
+// T-Display-S3 UniFi 设备监控 UI：5 个 UniFi 控制台视图与物理按键导航
 void widget_start(void);

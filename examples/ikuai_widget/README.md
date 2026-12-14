@@ -1,52 +1,86 @@
-# T-Display-S3 iKuai 网络监控屏 / iKuai Network Monitor
+# T-Display-S3 — UniFi Network Console
 
-面向 T-Display-S3（非触摸版）的桌面监控摆件固件：LVGL 界面实时显示 iKuai 路由器 WAN 状态、上下行速率与滚动趋势曲线。UI 采用酷态科（CUKTECH）小屏设计语言：纯黑底 + 像素对齐数字 + 彩色胶囊标签 + 无网格渐变曲线；主页和速率焦点页均使用不缩放的 36px 数字字体，避免插值模糊。
+针对 320×170 屏幕重新构建的 UniFi 控制台。参考实际 Network 10.6.101 深色界面：左侧功能栏、Network 应用标题、设备图形与摘要、紧凑设备/客户端列表、独立流量活动视图及系统资源条。界面围绕五个视图组织，流量曲线按实际时间平滑滚动。
 
-本目录是 T-Display-S3 的独立监控固件入口，面向板载 ST7789 屏幕以及 GPIO0、GPIO14 两个物理按键。
+![实际 LVGL 视图预览，匿名测试数据](../../designs/unifi-ui/preview.png)
 
-## 最新 UI 更新 / Latest UI update
+预览直接编译 `src/unifi_view.c` 并使用真实 LVGL 渲染；图中为匿名测试数据，未冒充实机照片。字体采用 UniFi 官方网页字体栈中的开源后备 Lato。小屏上的尺寸、间距、图形是适配设计，不是官方设计令牌的逐像素复刻。
 
-CPU/MEM 百分比现在会在数值从 `--`、个位数变化到三位数时重新锚定 `%` 单位，避免单位漂移、重叠或与数字脱节。速率单位也按当前值宽度重新对齐；本版同时保留大号原生数字和单一焦点排版，优先保证真实小屏可读性。WAN、客户端排行和无线 AC 还会按各自时间戳显示 `STALE`，避免网络异常时误读缓存。
+## 五个视图
 
-When CPU or memory values change width—from `--` to one, two, or three digits—the `%` suffix is re-anchored after each update. This prevents drift and overlap on the physical 320×170 display. Rate units use the same width-aware alignment, while the large native-number layout remains the readability baseline.
-Each extended data source now has its own freshness timestamp and shows `STALE` when it expires. Realtime throughput uses iKuai's `stream.download` and `stream.upload` fields directly; cumulative `total_down` and `total_up` are not differenced into a second rate, so the monitor stays aligned with the router's own rate display. The UI formats the direct value as `B/s`, `KB/s`, or `MB/s`. Gateway latency is labeled `GW` so it is not mistaken for an Internet speed test.
+| 功能 | 内容 |
+|---|---|
+| Overview | 控制台名称/型号/状态、设备与客户端总数、上联 RX/TX、最近活动 |
+| Devices | 最多三台已纳管设备，设备图形、名称、型号、在线状态 |
+| Clients | 最多三个连接客户端，名称、IP、连接类型与全站总数；不是流量排行 |
+| Traffic | 上联收发速率和最近两分钟活动图，时间坐标使用真实采样时间 |
+| Console | 型号、固件、CPU/内存资源条、运行时间、1/5/15 分钟负载、地址 |
 
-## 十页设计与显示目标
+GPIO0 上一页、GPIO14 下一页切换侧栏功能；30ms 消抖，按下响应，60 秒无操作回 Overview。页面瞬时切换，保持完整画面与共享采样历史，不播放装饰动画。
 
-![CUKTECH 十页界面设计稿 v2](../../designs/cuktech-ui-concepts/cuktech-ui-10-versions-v2.svg)
+## 数据与显示
 
-设计稿中的视觉方向已整理成一套连续页面，而不是十套互相冲突的主题：高频总览、下行焦点、双通道、趋势和网络健康位于前五页；设备与路由管理信息位于后五页。
+- 仅使用官方 UniFi Network 本地 Integration API 的 GET 请求，不再使用 iKuai token、会话或字段。
+- 速率为选定设备的 `uplink.rxRateBps/txRateBps`，显示十进制 kbps、Mbps、Gbps，与 UniFi 网络速率语义一致。内部采集缓存仍保存 B/s。
+- 上联活动不宣称是 WAN 吞吐；控制台 API 连接成功不证明互联网连通。网关延迟是显示板实际 DHCP 网关的 ICMP 结果。
+- 官方接口未返回的温度、会话协议计数、WAN 实时健康、客户端流量排名不再占用界面。
+- 缺失数据为 `--`，有效零值为 `0`。列表过期显示不可用；没有虚构设备行。
+- 图表依据采样时间定位；超过 10 秒的采样间隔断开连线，过期数据清空图表。纵轴按当前数据范围标记，横轴固定最近 120 秒。没有沿用原来的固定 FPS 曲线或假定每次请求等间隔。
+- 保留 Wi-Fi 重试、夜间背光、首帧完成后亮屏和 UI 工作栈放置于 PSRAM 的机制。
 
-## 页面与按键
+主统计请求按 1 秒周期调度，请求变慢时不并发堆积；每 5 秒轮转一个扩展请求，设备/客户端/WAN 各源至少约 15 秒一次。主请求失败退避 4/8/16/32 秒；429 遵守数字 `Retry-After`（最多 300 秒，无有效值则 30 秒）。socket 超时 5 秒不等于整个事务的硬截止时间。
 
-设备为**十页双键翻页**结构（酷态科“一屏一焦点”原则），底部居中 10 个页码点（黄=当前页）：
+主数据过期门限为 10 秒、扩展 30 秒、心跳 90 秒。成功 HTTP 中的陈旧心跳也会被拒绝。JSON 使用 SDK 的 cJSON，解析分配在 PSRAM，设备分页完整成功才发布计数。
 
-| 页 | 内容 | 数据源（iKuai v4.0 API） |
-|---|---|---|
-| 1 | 主页数据墙：WAN 状态 / PING 胶囊 / 上下行大数字 / 三色趋势曲线 | monitoring/system（1s） |
-| 2 | 速率焦点页：原生 48px 总下行速率 + UP 副行 | 同上 |
-| 3 | 双通道页：上下行双大数字 + 两条独立微型趋势曲线 | 同上 |
-| 4 | 趋势优先页：300×108 无网格三色滚动曲线 + 当前数值 | 同上 + ICMP ping |
-| 5 | 网络健康页：WAN 状态结论 + PING/上下行证据 + 告警建议 | 同上 + 本地 Wi-Fi 状态 |
-| 6 | 路由负载页：总连接数 + TCP/UDP/ICMP + 客户端/丢包/抖动 | monitoring/system + ICMP |
-| 7 | 路由健康页：CPU/内存 + 温度 + 运行时间 + 累计 RX/TX + 版本 | monitoring/system 附带字段（零额外请求） |
-| 8 | WAN 线路详情页：状态 + 实时 D/U + 连接数 + 丢包 + 公网 IP | monitoring/interfaces-status（同源约 9s 更新） |
-| 9 | 终端流量排行页：Top3 分别显示实时下载与上传 | monitoring/clients-online（同源约 9s 更新） |
-| 10 | 无线 AC 状态页：AC/AP/2.4G·5G + 活跃/空闲/峰值 | network/ac/services + monitoring/wireless-statistics（同源约 9s 更新） |
+## UniFi API 配置
 
-> 扩展端点采用**轮转制**：每 3 秒只发一个额外请求（WAN → 终端 → AC 循环），所以同一数据源约 9 秒更新一次，连续 20 秒未成功刷新则显示 `STALE`；AC 未开启时第 10 页显示 OFF 且不再请求无线统计。
+参考 [官方 API 指南](https://help.ui.com/hc/en-us/articles/30076656117655-Getting-Started-with-the-Official-UniFi-API) 与控制台 `Integrations → Network API` 中对应版本的文档。本项目针对 UniFi OS 的本地 Network Integration API；其他部署方式的 URL 前缀可能不同。完整首次配置见[仓库 README](../../README.md)。
 
-**BOOT 键（GPIO0）= 上一页；IO14 键（GPIO14）= 下一页。** 两个按键各自只负责一个方向，按下经 30ms 消抖后立即响应，不等待双击窗口，也不区分短按/长按。双向翻页把十页系统的最坏导航成本限制在 5 次，当前页码点会短暂闪亮作为反馈。**60 秒无操作自动回主页**。
+1. 保留 `src/config.h` 中的 Wi-Fi 配置，将 `unifi_config.example.h` 复制为 `unifi_config.h`。
+2. `UNIFI_HOST` 填局域网 HTTPS origin，例如 `https://console.example.test`，不能填 Site Manager 仪表盘 URL。
+3. 在 Network 的 Integrations 创建专用 API Key，填入 `UNIFI_API_KEY`。固件只读，但密钥权限由 UniFi 账号决定，不能声称该密钥本身只读。
+4. `UNIFI_SITE_ID`、`UNIFI_DEVICE_ID` 留空时，只允许自动选择唯一站点和唯一 gateway；多站点/多网关需明确填写 Integration UUID。实际 10.6.101 的 UCG Max 只返回 `switching` 特征，没有 `gateway`；这种情况必须根据已核实的设备清单填写 `UNIFI_DEVICE_ID`，不能把任意交换机当网关。云控制台 ID 和 `default` 不是这些 UUID。
+5. TLS 保持证书与名称验证。使用私有/自签证书时，按 `unifi_cert.example.h` 创建本地信任证书文件；IP 不在证书 SAN 中时设置 `UNIFI_TLS_SERVER_NAME` 为证书内的 DNS 名。证书更换后需重新核对并构建，不能通过关闭验证解决。
 
-## 动态行为（酷态科语言的灵魂细节）
+端点统一以 `/proxy/network/integration/v1` 为前缀：
 
-- **静默降灰 / 活跃点亮**：单方向流量 < 48KB/s 时，对应大数字和单位自动降为深灰 `#4A5260`（30号站待机页精神）；有流量即点亮
-- **PING 胶囊变色**：正常 = 橙描边；延迟 ≥ 80ms 或超时 = 红色——不看数字先读色
-- **下行曲线渐变填充**：30号站同款 sparkline，亮线 + 向下渐淡填充，不覆盖其他轨道
-- **焦点页峰值标记**：会话峰值以 `PEAK x.x MB/s *` 黄字常驻（模式 C 规格）
-- **原子换页**：切页先清除上一页的完整组合，再显示目标页并整屏刷新，避免 partial buffer 屏幕留下前一页残影
-- **焦点页流星汇入**：仅在流量明显变化时短暂出现 6 颗青/蓝流星，避免持续粒子遮挡主数字；设置 `APP_REDUCED_MOTION=1` 可关闭流星动效
-- **夜间静音模式**：SNTP 授时（ntp.aliyun.com，CST-8）后，23:00–07:00 背光自动降到 `APP_BL_NIGHT_PCT`（模板默认 12%），主页显示 `NIGHT DIM`，曲线保持 15 FPS，并关闭流星动效；时段可在 `config.h` 改，时间未同步时不动作
+| GET 路径 | 用途 |
+|---|---|
+| `/sites` | 发现站点 |
+| `/sites/{siteId}/devices` | 分页设备清单，最多 1000 项，完整成功才发布 AP 计数 |
+| `/sites/{siteId}/devices/{deviceId}/statistics/latest` | CPU、内存、负载、运行时间、上联速率与心跳 |
+| `/sites/{siteId}/clients?offset=0&limit=3` | 首三项和 `totalCount` |
+| `/sites/{siteId}/wans?offset=0&limit=2` | 首两条配置名称 |
+
+不再使用 iKuai token、账号登录、浏览器 Cookie 或 iKuai JSON 字段。旧的本地配置文件保留，但不再读取其中的 `IKUAI_*` 字段。
+
+## 构建与验证
+
+历史构建路径仍是 `examples/ikuai_widget`。
+
+```bash
+# 在 examples/ikuai_widget 中，首次创建本地配置（不要覆盖已有文件）
+test -f src/config.h || cp src/config.example.h src/config.h
+test -f src/unifi_config.h || cp src/unifi_config.example.h src/unifi_config.h
+# 填入 Wi-Fi、UniFi API Key、站点/设备 ID；私有证书配置见上文
+pio run -e t-display-s3
+```
+
+```bash
+# 在仓库根目录执行
+python3 tests/test_system_health_parser.py
+python3 tests/test_telemetry_timing.py
+python3 tests/test_http_recovery.py
+python3 tests/render_unifi_ui.py
+```
+
+主机测试使用实际 C 解析器和 LVGL 视图，覆盖心跳、字段边界、分页、ICMP、重试/限流、五视图导航、布局范围、零值与过期状态、图表时间坐标及断采。解析测试可额外传入包含 `sites.json`、`devices.json`、`stats0.json`、`clients.json`、`wans.json` 的本地目录进行实时响应验证；统计心跳必须仍在有效期内。测试不会主动读取或打印密钥。
+
+渲染原始 PPM 位于 `/tmp/unifi-console-render`。固件环境强制 `APP_DEMO_MODE=0`，没有配置也不会产生演示数据。构建和主机测试不替代屏幕颜色、亮度和实体按键的实机确认。
+
+2026-09-12 修复：按官方 T-Display-S3 配置使用 RGB 通道顺序，保留 RGB565 传输字节交换和屏幕反色。界面每 100 ms 检查数据，当前可见曲线每 50 ms 按真实时间移动；这不是 API 的采样频率，也不插值伪造新数据。启动日志记录复位原因，每 30 秒记录运行时间和 API 有效状态，便于区分重启与背光异常。
+
+`config.h`、`unifi_config.h`、`unifi_cert.h`、构建产物均被 Git 忽略。密钥为本地固件专用，创建时间与有效期以控制台 Integrations 页面为准。
 
 ## 硬件
 
@@ -59,57 +93,27 @@ Each extended data source now has its own freshness timestamp and shows `STALE` 
 1. **GPIO15 是外设总电源**：必须在初始化最前面置高，否则 LCD、背光全部不工作。已在 `lcd_init()` 首步处理，改动启动流程时不要删掉。
 2. **屏幕是并口不是 SPI**：D0-D7 = GPIO 39/40/41/42/45/46/47/48，WR=8、DC=7、CS=6、RST=5、BL=38。驱动基于 `esp_lcd` i80，与 SPI 驱动不通用。
 3. **sdkconfig 必须匹配**：Flash 16MB QIO 80MHz、PSRAM **OPI** 80MHz。已提供 `sdkconfig.defaults`，首次构建会自动生效；若用旧 sdkconfig 构建请先删除再重建。
-4. **外部供电（非 USB-C）时必须禁用 USB CDC**，否则开机等待串口连接、程序不启动：取消 `platformio.ini` 中 `build_flags` 注释即可。
+4. **使用 ESP-IDF 构建环境**：不要套用 Arduino USB CDC 宏；外部供电黑屏时先核对供电、复位日志和夜间背光。
 5. **烧录失败时手动进下载模式**：按住 BOOT → 按一下 RST → 松开 RST → 松开 BOOT，然后重新 upload。
 6. **分辨率**：屏幕按横屏 320×170 适配（底部信息行紧贴下边缘，改布局时注意）。
 7. **状态不依赖额外外设**：本固件只使用屏幕和板载 BOOT/IO14 按键；在线状态由屏幕状态点与文案显示。
 
-## 功能
+## 代码结构
 
-- **LVGL 监控面板**（横屏 320×170，背光最高限制 50%，模板日间默认 45%）：WAN 在线状态、在线设备数、网关 PING（橙色描边胶囊）、下行/上行实时速率大数字（像素对齐 36px 数字、青/蓝胶囊标签）、约 20 秒三色滚动趋势曲线（15 FPS，临界阻尼平滑）
-- **iKuai 路由器数据源**：HTTPS + Bearer token + 固定证书，1 秒轮询
-- **离线演示模式**：`APP_DEMO_MODE=1` 时使用模拟数据运行
+- `desktop_widget.c`：Wi-Fi、授时、背光、按键和 UI 任务生命周期。
+- `unifi_view.c/h`：新的五视图 UI；主机预览直接编译同一份代码。
+- `unifi_monitor.c/h`：官方 Integration API、ICMP 与有效性判断。
+- `lcd_driver.c/h`、`lv_port_disp.c/h`：ST7789 i80 与 LVGL 显示移植。
+- `fonts/`：Lato 12/20px 字体及许可证。
 
-## 构建 / Build
+Traffic 采样说明：统计请求每 1 秒发起一次（请求变慢时不并发堆积），库存查询结束后及时恢复。控制台统计更新周期可能慢于轮询周期，重复请求不能保证获得每秒的新速率；50 ms 曲线动画不代表数据采样频率。
 
-```bash
-# 正式 PlatformIO 环境强制非 Demo；先创建本地真实配置
-cp src/config.example.h src/config.h
-cp src/ikuai_cert.example.h src/ikuai_cert.h
-# 填写 src/config.h 与 src/ikuai_cert.h 后编译
-pio run -e t-display-s3
+2026-09-12 曲线修复：流量历史扩展为 128 点，覆盖 1 Hz 轮询下的完整 120 秒窗口；Ping 仍独立保留 60 点。纵轴仅按可见时间窗口计算峰值，留出余量；缩小时使用滞回与渐变，避免峰值离开窗口时整条曲线突然跳动。启动后需积累两分钟真实采样才能填满图框，真实断采仍保留空缺。
 
-# 烧录
-pio run -e t-display-s3 -t upload
-pio device monitor
-```
+## 2026-09-16：连接恢复与长时间运行
 
-`platformio.ini` 已将 `APP_DEMO_MODE=0` 和 `APP_REQUIRE_LIVE_MODE=1` 固定用于本环境。没有本地配置时，固件仍是实时模式，但只能显示连接等待/错误状态，不会显示模拟 Demo 数据。
+HTTP 设置/传输失败以及不完整响应会销毁旧客户端，下次重试重新建立 TLS 连接并发送 GET。响应头超时的 `ESP_ERR_HTTP_EAGAIN` 归类为超时，避免保留旧请求状态。网络切换也在采集任务中清理客户端；正常成功连接继续复用，认证与 429 冷却语义保留。
 
-`APP_REDUCED_MOTION=1` 可关闭流星动效，保留原子换页和曲线滚动，适合对动效敏感或需要更安静显示的场景。最新实机验证记录见仓库根目录 [`CHANGELOG.md`](../../CHANGELOG.md)。
+UI 计时统一采用 64 位毫秒，图表与按键计时跨越约 49.7 天边界保持连续。旧 Ping 会话先解除身份再异步停止，迟到回调不会污染新网络历史。
 
-趋势曲线使用固定上限归一化，静态遥测不会因自动缩放而自行移动。可在本地 `config.h` 中通过 `APP_CURVE_DOWN_CEILING_BPS`、`APP_CURVE_UP_CEILING_BPS` 和 `APP_CURVE_PING_CEILING_MS` 覆盖默认上限；速率单位始终是 B/s，默认 `125000000` B/s 等于 1 Gbit/s，PING 默认上限为 200 ms。焦点页 `PEAK` 仍取最近 60 个原始下载样本的最大值，不参与曲线缩放。
-
-LVGL 9.2.2 由 `src/idf_component.yml` 管理，版本锁定在 `dependencies.lock`；`components/lv_conf.h` 是本板的精简配置。`src/config.h`、`src/ikuai_cert.h`、构建目录和生成的 `sdkconfig` 均为本地文件，不要提交。
-
-## Build / English
-
-The PlatformIO environment is fixed to live mode with `APP_DEMO_MODE=0` and `APP_REQUIRE_LIVE_MODE=1`. On a clean checkout, copy both example headers to `src/config.h` and `src/ikuai_cert.h`, fill in the local Wi‑Fi/router settings and CA certificate, then build and upload. Without those local files the firmware remains in live mode but can only show connection-wait/error states; it never uses simulated Demo data. Set `APP_REDUCED_MOTION` to `1` for a calmer display mode; the scheduled night mode keeps the 15 FPS curve and suppresses decorative motion.
-
-Trend normalization uses stable configurable ceilings, so unchanged telemetry cannot move vertically because of autoscaling. Override `APP_CURVE_DOWN_CEILING_BPS`, `APP_CURVE_UP_CEILING_BPS`, and `APP_CURVE_PING_CEILING_MS` in local `config.h`; rate ceilings are always B/s (the default `125000000` B/s is 1 Gbit/s) and the default ping ceiling is 200 ms. The focus-page `PEAK` remains the maximum of the latest 60 raw download samples and is independent of animation scaling.
-
-LVGL 9.2.2 is managed by `src/idf_component.yml` and pinned in `dependencies.lock`. The board-specific trimmed feature set lives in `components/lv_conf.h`. Local credentials, certificates, build output, and generated `sdkconfig` files are intentionally excluded from Git.
-
-The current optimized image has been flashed to a physical T-Display-S3. USB-JTAG verified all three images, and runtime logs confirmed the 8 MB PSRAM test, the 8 KB HTTP response buffer in PSRAM, live Wi-Fi/iKuai API recovery, and steady `curve_fps=15.0`. Internal RAM settled at 86,879 bytes free with a 31,744-byte largest block. Anonymous parser evidence confirmed three client rows, the current AC-off state, and two WAN status/stream pairs. Physical rendering, startup artifacts, button feedback, clipping on pages 6–10, and rapid page switching still require a direct-screen check.
-
-## 目录结构
-
-```
-src/
-├── main.c                # 入口
-├── desktop_widget.c/h    # LVGL 监控面板界面（酷态科设计语言）
-├── ikuai_monitor.c/h     # iKuai 路由器监控
-├── lcd_driver.c/h        # ST7789 i80 并口驱动（esp_lcd）
-├── lv_port_disp.c/h      # LVGL 显示移植层
-└── fonts/                # 像素对齐的 LVGL 标签与数字字体
-```
+HTTP 恢复回归测试使用实际 `api_get` 和事件处理代码配合模拟传输状态，不连接真实控制台。测试通过、固件烧录校验以及启动后持续采集已经确认；实际断网恢复和本轮相机验收仍未完成。完整接口表、时效规则、首次配置和验收步骤以[主 README](../../README.md)为准。

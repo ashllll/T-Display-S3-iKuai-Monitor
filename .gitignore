@@ -1,6 +1,6 @@
 .vscode
 
-# T-Display-S3 iKuai widget build and local configuration
+# T-Display-S3 UniFi monitor build and local configuration
 examples/ikuai_widget/.pio/
 examples/ikuai_widget/managed_components/
 examples/ikuai_widget/sdkconfig.*
@@ -62,3 +62,19 @@ Mkfile.old
 dkms.conf
 build
 script
+
+# UniFi credentials and private trust configuration
+examples/ikuai_widget/src/unifi_config.h
+examples/ikuai_widget/src/unifi_cert.h
+
+# Local tools and artifacts containing credentials
+.DS_Store
+.em_skill.json
+plans/
+__pycache__/
+*.bin
+*.log
+*.pem
+*.key
+.env
+.env.*
