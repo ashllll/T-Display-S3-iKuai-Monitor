@@ -27,7 +27,7 @@
 在本目录运行命令。安装 PlatformIO Core，工程锁定 Espressif32 6.13.0、ESP-IDF 5.5.3 和 LVGL 9.2.2。板级文件 `src/lcd_driver.*`、`src/lv_port_disp.*` 和分区表 `partitions.csv` 已在本工程内，仓库的 `boards` 目录提供板型定义。
 
 1. 首次配置用 `cp -n src/monitor_config.example.h src/monitor_config.h`，在本机填写 2.4 GHz Wi-Fi 名称、密码、Basalt 服务根地址和 API Key。地址包含协议和端口，末尾不带斜杠或 `/v1`。从 Basalt 服务管理者处取得密钥，只填密钥本身。未配置时显示 SETUP。
-2. `pio run` 编译。私有头文件、编译目录和 `backups/` 中的芯片备份只保留在本机。当前使用局域网 HTTP，凭据和数据以明文传输，仅适用于可信网络。不要分发实机固件。
+2. `pio run` 编译。首次构建会自动安装 PlatformIO 平台、ESP-IDF 和 Python 依赖，被中断后重跑即可续装；若 PyPI 下载慢或停摆，可在 `~/.config/pip/pip.conf` 配置国内镜像（如腾讯云 `https://mirrors.cloud.tencent.com/pypi/simple/`）。私有头文件、编译目录和 `backups/` 中的芯片备份只保留在本机。当前使用局域网 HTTP，凭据和数据以明文传输，仅适用于可信网络。不要分发实机固件。
 3. 确认板型和串口后用 `pio run -t upload --upload-port PORT` 写入，用 `pio device monitor -p PORT -b 115200` 查看 USB 串口。将 PORT 换成开发板对应端口。写入会替换已有固件。
 
 串口出现 `QWEN LCD_READY` 表示 LCD 完成首次传输。状态改变、检测到请求完成和每 10 次有效采样时打印状态码、成功计数与字段可用性。状态码 2、3、4 分别对应空闲、预填充和生成。`time_ok=1` 表示本次采样有耗时，`completed=1` 表示触发了新的完成提示。

@@ -27,7 +27,8 @@ static const char *TAG = "lcd";
 #define PIN_RD    9
 static const int s_data_pins[8] = { 39, 40, 41, 42, 45, 46, 47, 48 };
 
-#define PCLK_HZ     (16 * 1000 * 1000)
+// 20MHz：整屏 DMA 约 5.4ms（16MHz 约 6.8ms）。若真机显示异常（花屏/无图）改回 16MHz。
+#define PCLK_HZ     (20 * 1000 * 1000)
 #define BL_MAX_PCT  50    // 限制最高背光为 50%，避免小屏近距离过亮
 
 // 官方 T-Display-S3 工厂程序使用竖屏 GRAM 偏移 (0, 35)，

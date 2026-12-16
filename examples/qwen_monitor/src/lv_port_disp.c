@@ -12,8 +12,10 @@
 // LVGL 9's lv_color_t is an RGB888 helper type (3 bytes). The panel buffer
 // must match the display color format, RGB565 (2 bytes per pixel), otherwise
 // LVGL renders more rows than the i80 DMA transaction can carry.
-static uint16_t s_buf1[LCD_W * DRAW_BUF_ROWS];
-static uint16_t s_buf2[LCD_W * DRAW_BUF_ROWS];
+// i80 总线 sram_trans_align=4：缓冲必须 4 字节对齐，否则 DMA 传输会
+// 触发 ESP_ERROR_CHECK 中止（uint16_t 数组默认只保证 2 字节对齐）。
+static uint16_t s_buf1[LCD_W * DRAW_BUF_ROWS] __attribute__((aligned(4)));
+static uint16_t s_buf2[LCD_W * DRAW_BUF_ROWS] __attribute__((aligned(4)));
 static volatile bool s_first_flush_done;
 
 static void disp_flush_done(void *ctx) {

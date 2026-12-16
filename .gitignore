@@ -53,10 +53,11 @@ Module.symvers
 Mkfile.old
 dkms.conf
 build
-script
 
 # Local tools and artifacts containing credentials
 .DS_Store
+.codegraph/
+PROJECT-CARDS.md
 .em_skill.json
 plans/
 __pycache__/

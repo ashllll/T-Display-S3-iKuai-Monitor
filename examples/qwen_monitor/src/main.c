@@ -8,6 +8,7 @@
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
+#include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_sntp.h"
 #include "esp_timer.h"
@@ -18,6 +19,8 @@
 #include "lv_port_disp.h"
 #include "lvgl.h"
 #include "screen.h"
+
+static const char *TAG = "monitor";
 #if __has_include("monitor_config.h")
 #include "monitor_config.h"
 #else
@@ -54,6 +57,7 @@ static void sntp_start_once(void) {
     tzset();
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
     esp_sntp_setservername(0, "ntp.aliyun.com");
+    esp_sntp_setservername(1, "ntp.tencent.com");  // 备用服务器，单点故障时自动切换
     esp_sntp_init();
 }
 
@@ -82,20 +86,39 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
-static void start_wifi(void) {
-    ESP_ERROR_CHECK(nvs_flash_init());
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    ESP_ERROR_CHECK(esp_netif_create_default_wifi_sta() ? ESP_OK : ESP_ERR_NO_MEM);
+// 逐步检查而非 ESP_ERROR_CHECK 链：NVS/事件循环/WiFi 初始化失败时
+// 记录错误并返回 false，由调用方退避重试，避免启动即重启循环。
+static bool start_wifi(void) {
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        err = nvs_flash_erase();
+        if (err == ESP_OK) err = nvs_flash_init();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_flash_init: %s", esp_err_to_name(err));
+        return false;
+    }
+#define WIFI_STEP(call) do { \
+        err = (call); \
+        if (err != ESP_OK) { \
+            ESP_LOGE(TAG, "%s: %s", #call, esp_err_to_name(err)); \
+            return false; \
+        } \
+    } while (0)
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&init));
-    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, wifi_event, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL));
+    WIFI_STEP(esp_netif_init());
+    WIFI_STEP(esp_event_loop_create_default());
+    WIFI_STEP(esp_netif_create_default_wifi_sta() ? ESP_OK : ESP_ERR_NO_MEM);
+    WIFI_STEP(esp_wifi_init(&init));
+    WIFI_STEP(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    WIFI_STEP(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, wifi_event, NULL));
+    WIFI_STEP(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL));
     wifi_config_t config = { .sta = { .ssid = APP_WIFI_SSID, .password = APP_WIFI_PASS } };
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config));
-    ESP_ERROR_CHECK(esp_wifi_start());
+    WIFI_STEP(esp_wifi_set_mode(WIFI_MODE_STA));
+    WIFI_STEP(esp_wifi_set_config(WIFI_IF_STA, &config));
+    WIFI_STEP(esp_wifi_start());
+#undef WIFI_STEP
+    return true;
 }
 
 static void fetch(esp_http_client_handle_t client, char *body, metrics_t *m) {
@@ -124,7 +147,7 @@ static void monitor(void *arg) {
         vTaskDelete(NULL);
         return;
     }
-    start_wifi();
+    bool wifi_ready = start_wifi();
     cJSON_InitHooks(&(cJSON_Hooks){ .malloc_fn = psram_alloc, .free_fn = free });
     char *body = psram_alloc(BODY_LIMIT + 1);
     esp_http_client_config_t config = {
@@ -132,8 +155,17 @@ static void monitor(void *arg) {
         .buffer_size = 4096, .disable_auto_redirect = true,
     };
     ESP_ERROR_CHECK(body ? ESP_OK : ESP_ERR_NO_MEM);
+    // client 只创建一次并跨采样周期复用，避免每周期重建 TCP/TLS 开销
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    ESP_ERROR_CHECK(client ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(esp_http_client_set_header(client, "Authorization", "Bearer " BASALT_KEY));
     unsigned attempt = 0;
     for (;;) {
+        if (!wifi_ready) {
+            xQueueOverwrite(samples, &(metrics_t){ .state = WIFI });
+            vTaskDelay(pdMS_TO_TICKS(wifi_backoff_ms(&attempt)));
+            continue;
+        }
         if (!(xEventGroupGetBits(wifi) & GOT_IP)) {
             xQueueOverwrite(samples, &(metrics_t){ .state = WIFI });
             xEventGroupClearBits(wifi, DISCONNECTED);
@@ -153,12 +185,7 @@ static void monitor(void *arg) {
         }
         TickType_t start = xTaskGetTickCount();
         metrics_t sample = { .state = OFFLINE };
-        esp_http_client_handle_t client = esp_http_client_init(&config);
-        if (client) {
-            if (esp_http_client_set_header(client, "Authorization", "Bearer " BASALT_KEY) == ESP_OK)
-                fetch(client, body, &sample);
-            esp_http_client_cleanup(client);
-        }
+        fetch(client, body, &sample);
         if (!(xEventGroupGetBits(wifi) & GOT_IP)) continue;
         if (xTaskGetTickCount() - start > pdMS_TO_TICKS(4000)) sample.state = OFFLINE;
         xQueueOverwrite(samples, &sample);
